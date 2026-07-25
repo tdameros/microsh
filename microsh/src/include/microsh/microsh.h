@@ -93,6 +93,24 @@ typedef int      (*microsh_cmd_fn)(struct microsh* msh, int argc, const char* co
  */
 typedef void     (*microsh_logged_in_fn)(struct microsh* msh);
 
+#if MICROSH_CFG_CONSOLE_SESSIONS && MICROSH_CFG_HASHED_PASSWORDS
+/**
+ * \brief           Password hash function prototype
+ * \note            The library never implements cryptography itself. It only stores
+ *                      salt/hash pairs and compares them, so the application must assign
+ *                      an actual hash implementation (e.g. SHA-256, HMAC, ...), for example
+ *                      one provided by mbedTLS, tinycrypt or a vendor's hardware crypto peripheral
+ * \param[in]       password: Pointer to password characters to hash
+ * \param[in]       password_len: Length of password in units of bytes
+ * \param[in]       salt: Pointer to salt to mix with password before hashing, \ref MICROSH_CFG_SALT_LEN bytes long
+ * \param[in]       salt_len: Length of salt in units of bytes
+ * \param[out]      out_hash: Output buffer to write computed hash to, \ref MICROSH_CFG_HASH_LEN bytes long
+ * \return          \ref microshOK on success, member of \ref microshr_t enumeration otherwise
+ */
+typedef microshr_t (*microsh_hash_fn)(const char* password, size_t password_len,
+                                        const uint8_t* salt, size_t salt_len, uint8_t* out_hash);
+#endif /* MICROSH_CFG_CONSOLE_SESSIONS && MICROSH_CFG_HASHED_PASSWORDS */
+
 /**
  * \brief           Shell command structure
  */
@@ -110,7 +128,12 @@ typedef struct {
 typedef struct {
     uint32_t login_type;                         /*!< Type of user-defined console session. `0` is used as LOGGED_OUT type in library! */
     char* username;                              /*!< Username of login type */
-    char* password;                              /*!< Password of login type */
+#if MICROSH_CFG_HASHED_PASSWORDS
+    uint8_t salt[MICROSH_CFG_SALT_LEN];          /*!< Salt mixed with password before hashing */
+    uint8_t hash[MICROSH_CFG_HASH_LEN];          /*!< Hash of the password, computed with the session \ref microsh_hash_fn */
+#else
+    char* password;                              /*!< Password of login type, compared in clear text */
+#endif /* MICROSH_CFG_HASHED_PASSWORDS */
 } microsh_credentials_t;
 
 /**
@@ -132,6 +155,9 @@ typedef struct {
 typedef struct {
     microsh_credentials_t credentials[MICROSH_CFG_MAX_CREDENTIALS];/*!< All available sessions credentials */
     microsh_session_status_t status;             /*!< Сurrent console session status */
+#if MICROSH_CFG_HASHED_PASSWORDS
+    microsh_hash_fn hash_fn;                     /*!< Password hash function used to verify credentials */
+#endif /* MICROSH_CFG_HASHED_PASSWORDS */
     microsh_logged_in_fn logged_in_fn;           /*!< Successful log in callback */
 } microsh_session_t;
 #endif /* MICROSH_CFG_CONSOLE_SESSIONS */
@@ -156,8 +182,15 @@ microshr_t     microsh_cmd_unregister_all(microsh_t* msh);
 microsh_cmd_t* microsh_cmd_find(microsh_t* msh, const char* cmd_name);
 
 #if MICROSH_CFG_CONSOLE_SESSIONS
+#if MICROSH_CFG_HASHED_PASSWORDS
+microshr_t     microsh_session_init(microsh_t* msh, const microsh_credentials_t* cred, size_t cred_num,
+                                        microsh_hash_fn hash_fn, microsh_logged_in_fn logged_in_cb);
+microshr_t     microsh_hash_password(microsh_t* msh, const char* password, size_t password_len,
+                                        const uint8_t* salt, uint8_t* out_hash);
+#else
 microshr_t     microsh_session_init(microsh_t* msh, const microsh_credentials_t* cred, size_t cred_num,
                                         microsh_logged_in_fn logged_in_cb);
+#endif /* MICROSH_CFG_HASHED_PASSWORDS */
 uint8_t        microsh_session_is_logged_in(microsh_t* msh);
 uint32_t       microsh_session_get_login_type(microsh_t* msh);
 microshr_t     microsh_session_logout(microsh_t* msh);

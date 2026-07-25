@@ -3,6 +3,11 @@
 
 ## Develop
 
+1.  Add hashed password support for console sessions
+    - New `MICROSH_CFG_HASHED_PASSWORDS` config macro (default `1`) selects between the two mutually exclusive `microsh_credentials_t` layouts and `microsh_session_init()` signatures:
+        - Enabled (default): `microsh_credentials_t` stores a `salt`/`hash` byte pair instead of a plain text password, sized via new `MICROSH_CFG_SALT_LEN`/`MICROSH_CFG_HASH_LEN` config macros. `microsh_session_init()` takes an extra `microsh_hash_fn` callback used to verify logins; the library never implements cryptography itself, the application assigns its own hash implementation (SHA-256, HMAC, hardware crypto peripheral, ...). Add `microsh_hash_password()` API to hash a password with the registered hash function, useful to provision credentials at runtime (e.g. from a `passwd` command). Password comparison during login is done in constant time
+        - Disabled: unchanged from previous releases, `microsh_credentials_t` stores a plain text password compared with `strcmp()`
+    - Breaking change for existing `MICROSH_CFG_CONSOLE_SESSIONS` users: set `MICROSH_CFG_HASHED_PASSWORDS` to `0` to keep the previous plain text behavior unmodified
 
 
 

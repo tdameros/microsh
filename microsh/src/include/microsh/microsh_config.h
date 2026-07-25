@@ -82,6 +82,37 @@ extern "C" {
 #endif
 
 /**
+ * \brief           Enable hashed session passwords
+ * \note            When enabled (default), \ref microsh_credentials_t stores a salt/hash pair
+ *                      and \ref microsh_session_init requires a \ref microsh_hash_fn to verify
+ *                      logins against it. When disabled, the library falls back to its original,
+ *                      simple behavior: \ref microsh_credentials_t stores a clear text password,
+ *                      compared as-is. Useful for quick prototyping or systems where the
+ *                      threat model does not justify the extra flash/RAM/CPU cost of hashing
+ */
+#ifndef MICROSH_CFG_HASHED_PASSWORDS
+#define MICROSH_CFG_HASHED_PASSWORDS          1
+#endif
+
+#if MICROSH_CFG_HASHED_PASSWORDS
+/**
+ * \brief           Length of a password hash in units of bytes
+ * \note            Must match the digest size produced by the \ref microsh_hash_fn
+ *                      assigned in \ref microsh_session_init (32 for SHA-256, ...)
+ */
+#ifndef MICROSH_CFG_HASH_LEN
+#define MICROSH_CFG_HASH_LEN                  32
+#endif
+
+/**
+ * \brief           Length of a per-credential password salt in units of bytes
+ */
+#ifndef MICROSH_CFG_SALT_LEN
+#define MICROSH_CFG_SALT_LEN                  16
+#endif
+#endif /* MICROSH_CFG_HASHED_PASSWORDS */
+
+/**
  * \}
  */
 

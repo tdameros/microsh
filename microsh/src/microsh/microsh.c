@@ -50,6 +50,9 @@
 #if MICROSH_CFG_CONSOLE_SESSIONS
 static int     prv_execute_login(microrl_t* mrl, int argc, const char* const *argv);
 static void    prv_clean_array(void *arr, size_t n);
+#if MICROSH_CFG_HASHED_PASSWORDS
+static uint8_t prv_const_time_cmp(const uint8_t* a, const uint8_t* b, size_t n);
+#endif /* MICROSH_CFG_HASHED_PASSWORDS */
 #endif /* MICROSH_CFG_CONSOLE_SESSIONS */
 
 static int     prv_execute(microrl_t* mrl, int argc, const char* const *argv);
@@ -149,6 +152,53 @@ microsh_cmd_t* microsh_cmd_find(microsh_t* msh, const char* cmd_name) {
 }
 
 #if MICROSH_CFG_CONSOLE_SESSIONS
+#if MICROSH_CFG_HASHED_PASSWORDS
+/**
+ * \brief           Console sessions initialization
+ * \note            Call this function right after microsh_init()
+ * \param[in,out]   msh: microSH instance
+ * \param[in]       cred: Pointer to array with sessions credentials, each entry holding
+ *                      a salt/hash pair produced by the same \p hash_fn (see \ref microsh_hash_password)
+ * \param[in]       cred_num: Size of array with sessions credentials
+ * \param[in]       hash_fn: Password hash function used to verify entered passwords against
+ *                      stored hashes. The library does not implement cryptography itself
+ * \param[in]       logged_in_cb: Optional successful log in callback
+ * \return          \ref microshOK on success, member of \ref microshr_t otherwise
+ */
+microshr_t microsh_session_init(microsh_t* msh, const microsh_credentials_t* cred, size_t cred_num,
+                                    microsh_hash_fn hash_fn, microsh_logged_in_fn logged_in_cb) {
+    if (msh == NULL || cred == NULL || cred_num > MICROSH_CFG_MAX_CREDENTIALS || hash_fn == NULL) {
+        return microshERRPAR;
+    }
+
+    memcpy(msh->session.credentials, cred, cred_num * sizeof(microsh_credentials_t));
+    msh->session.hash_fn = hash_fn;
+    msh->session.logged_in_fn = logged_in_cb;
+    microsh_session_logout(msh);
+
+    return microshOK;
+}
+
+/**
+ * \brief           Hash a password using the hash function assigned in \ref microsh_session_init
+ * \note            Useful to provision credentials at runtime, for instance from a 'passwd'
+ *                      command, without duplicating the hash algorithm choice outside the library
+ * \param[in]       msh: microSH instance
+ * \param[in]       password: Pointer to password characters to hash
+ * \param[in]       password_len: Length of password in units of bytes
+ * \param[in]       salt: Pointer to salt to mix with password before hashing, \ref MICROSH_CFG_SALT_LEN bytes long
+ * \param[out]      out_hash: Output buffer to write computed hash to, \ref MICROSH_CFG_HASH_LEN bytes long
+ * \return          \ref microshOK on success, member of \ref microshr_t otherwise
+ */
+microshr_t microsh_hash_password(microsh_t* msh, const char* password, size_t password_len,
+                                    const uint8_t* salt, uint8_t* out_hash) {
+    if (msh == NULL || password == NULL || salt == NULL || out_hash == NULL || msh->session.hash_fn == NULL) {
+        return microshERRPAR;
+    }
+
+    return msh->session.hash_fn(password, password_len, salt, MICROSH_CFG_SALT_LEN, out_hash);
+}
+#else
 /**
  * \brief           Console sessions initialization
  * \note            Call this function right after microsh_init()
@@ -170,6 +220,7 @@ microshr_t microsh_session_init(microsh_t* msh, const microsh_credentials_t* cre
 
     return microshOK;
 }
+#endif /* MICROSH_CFG_HASHED_PASSWORDS */
 
 /**
  * \brief           Check session status
@@ -264,7 +315,19 @@ static int prv_execute_login(microrl_t* mrl, int argc, const char* const *argv) 
                }
             }
 
-            if (strcmp(argv[i], msh->session.credentials[j].password) == 0) {
+#if MICROSH_CFG_HASHED_PASSWORDS
+            uint8_t computed_hash[MICROSH_CFG_HASH_LEN];
+            microshr_t hash_res = msh->session.hash_fn(argv[i], strlen(argv[i]),
+                                                            msh->session.credentials[j].salt,
+                                                            MICROSH_CFG_SALT_LEN, computed_hash);
+            uint8_t match = hash_res == microshOK
+                && prv_const_time_cmp(computed_hash, msh->session.credentials[j].hash, MICROSH_CFG_HASH_LEN);
+            prv_clean_array(computed_hash, sizeof(computed_hash));
+#else
+            uint8_t match = strcmp(argv[i], msh->session.credentials[j].password) == 0;
+#endif /* MICROSH_CFG_HASHED_PASSWORDS */
+
+            if (match) {
                 msh->session.status.flags.passw_wait = 0;
                 msh->session.status.flags.logged_in = 1;
                 prv_clean_array((void*)argv[i], strlen(argv[i]));
@@ -319,6 +382,27 @@ static void prv_clean_array(void *arr, size_t n)
         *p++ = 0x00;
     }
 }
+
+#if MICROSH_CFG_HASHED_PASSWORDS
+/**
+ * \brief           Constant-time buffer comparison
+ * \note            Unlike memcmp(), execution time does not depend on the position of the
+ *                      first mismatching byte, which mitigates password hash timing attacks
+ * \param[in]       a: First buffer to compare
+ * \param[in]       b: Second buffer to compare
+ * \param[in]       n: Number of bytes to compare
+ * \return          '1' if buffers are equal, '0' otherwise
+ */
+static uint8_t prv_const_time_cmp(const uint8_t* a, const uint8_t* b, size_t n) {
+    uint8_t diff = 0;
+
+    for (size_t i = 0; i < n; ++i) {
+        diff |= a[i] ^ b[i];
+    }
+
+    return diff == 0;
+}
+#endif /* MICROSH_CFG_HASHED_PASSWORDS */
 #endif /* MICROSH_CFG_CONSOLE_SESSIONS */
 
 /**
