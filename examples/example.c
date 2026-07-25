@@ -42,7 +42,9 @@ static microsh_t sh;
  * the salted SHA-256 digest of the real password (see hash_password() below). These pairs
  * are meant to be generated once, offline, e.g. with the mkpasswd.c host tool built from
  * sha256.c/.h, then copied here or flashed to the target's non-volatile storage. To add a
- * user, generate a new salt/hash pair the same way instead of writing a password here
+ * user, generate a new salt/hash pair the same way instead of writing a password here.
+ * Existing users can change their own password at runtime with the library's built-in
+ * 'passwd' command (MICROSH_CFG_PASSWD_CMD), see passwd_changed_callback() below
  */
 static microsh_credentials_t credentials[2] = {
     {
@@ -63,6 +65,9 @@ static microsh_credentials_t credentials[2] = {
 
 static microshr_t hash_password(const char* password, size_t password_len,
                                     const uint8_t* salt, size_t salt_len, uint8_t* out_hash);
+#if MICROSH_CFG_PASSWD_CMD
+static void passwd_changed_callback(microsh_t* msh, uint32_t login_type);
+#endif /* MICROSH_CFG_PASSWD_CMD */
 static void log_in_callback(microsh_t* msh);
 #endif /* MICROSH_CFG_CONSOLE_SESSIONS */
 
@@ -83,6 +88,13 @@ int main (void/*int argc, char** argv*/) {
     /* Initialize sessions credentials (already holding salt/hash pairs, see above)
        and assign the password hash function used to verify logins */
     microsh_session_init(&sh, credentials, MICROSH_ARRAYSIZE(credentials), hash_password, log_in_callback);
+
+#if MICROSH_CFG_PASSWD_CMD
+    /* The library's built-in 'passwd' command only changes msh->session.credentials[] in RAM.
+       Assign a callback to persist the new salt/hash pair, otherwise a password change is
+       lost on the next reboot (see passwd_changed_callback() below) */
+    microsh_session_set_passwd_changed_cb(&sh, passwd_changed_callback);
+#endif /* MICROSH_CFG_PASSWD_CMD */
 
     /* Registering additional commands for the authorization process (optional) */
     cmd_reg_res = register_auth_commands(psh);
@@ -157,6 +169,24 @@ static microshr_t hash_password(const char* password, size_t password_len,
 
     return microshOK;
 }
+
+#if MICROSH_CFG_PASSWD_CMD
+/**
+ * \brief           Called after the built-in 'passwd' command changes a user's password
+ * \note            msh->session.credentials[] already holds the new salt/hash pair in RAM at
+ *                      this point (look it up by login_type, same as in the credentials[]
+ *                      array above); persist it here (flash, EEPROM, ...) so it survives a
+ *                      reboot. This example only prints a reminder, since there is no real
+ *                      non-volatile storage to write to on a host build
+ * \param[in]       msh: microSH instance
+ * \param[in]       login_type: Login type of the user whose password was changed
+ */
+static void passwd_changed_callback(microsh_t* msh, uint32_t login_type) {
+    MICROSH_UNUSED(msh);
+    printf("TODO: persist the new salt/hash for login_type %u to non-volatile storage"MICRORL_CFG_END_LINE,
+            (unsigned)login_type);
+}
+#endif /* MICROSH_CFG_PASSWD_CMD */
 
 /**
  * \brief           Post log in callback. Clears auth commands

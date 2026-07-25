@@ -20,6 +20,23 @@ Paste the printed `.salt`/`.hash` values into the corresponding `microsh_credent
 `sha256.c`/`sha256.h` are a minimal, unaudited SHA-256 implementation provided only to demonstrate wiring a real cryptographic hash into `microsh_hash_fn`. Prefer a vetted, hardened implementation (mbedTLS, tinycrypt, a hardware crypto peripheral, ...) in a real product.
 
 
+## Changing a password at runtime
+
+Once a user is logged in, they can change their own password with the library's built-in `passwd` command (`MICROSH_CFG_PASSWD_CMD`, enabled by default alongside `MICROSH_CFG_HASHED_PASSWORDS`). Like `login`, `passwd` is reserved by the library and does not need to be registered by the application. It follows the same three-prompt flow as the Unix `passwd(1)` command, with echo disabled throughout:
+
+```
+> passwd
+Current password:
+New password:
+Retype new password:
+Password updated
+```
+
+If the current password is wrong, the new password is empty, or the retyped password doesn't match, the command aborts and the old password is left untouched.
+
+The change only ever happens in RAM. `example.c` assigns a `passwd_changed_callback()` via `microsh_session_set_passwd_changed_cb()`, called after a successful change so the application can persist the new salt/hash pair (`msh->session.credentials[]`) to non-volatile storage — otherwise it reverts to the old password on the next reboot.
+
+
 ## STM32 demo
 
 To run the STM32 demo, import the `examples/stm32_example/STM32CubeIDE` project into the STM32CubeIDE workspace and build one of its Build Configurations. No changes are required to build the project.
