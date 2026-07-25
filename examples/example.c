@@ -29,17 +29,40 @@
 #include <string.h>
 #include "microsh.h"
 #include "example_misc.h"
+#include "sha256.h"
 
 /* Create microsh instance */
 static microsh_t sh;
 
 #if MICROSH_CFG_CONSOLE_SESSIONS
-/* Console sessions credentials for authorization process */
+/*
+ * Console sessions credentials for authorization process.
+ *
+ * No plaintext password ever appears in source code: each entry only stores a salt and
+ * the salted SHA-256 digest of the real password (see hash_password() below). These pairs
+ * are meant to be generated once, offline, e.g. with the mkpasswd.c host tool built from
+ * sha256.c/.h, then copied here or flashed to the target's non-volatile storage. To add a
+ * user, generate a new salt/hash pair the same way instead of writing a password here
+ */
 static microsh_credentials_t credentials[2] = {
-    { .login_type = _LOGIN_TYPE_DEBUG, .username = "debug", .password = "54321" },
-    { .login_type = _LOGIN_TYPE_ADMIN, .username = "admin", .password = "12345" }
+    {
+        .login_type = _LOGIN_TYPE_DEBUG,
+        .username = "debug",
+        .salt = { 0x3F, 0xA1, 0x08, 0x77, 0xC2, 0x5E, 0x91, 0x0D, 0x4B, 0x66, 0x2A, 0xE7, 0x19, 0xF4, 0x83, 0x5C },
+        .hash = { 0x9D, 0x05, 0xCC, 0xC6, 0x61, 0x80, 0x90, 0x47, 0x71, 0xC2, 0x9A, 0xB9, 0x85, 0x58, 0xF2, 0x9A,
+                  0xB8, 0x58, 0xD1, 0xD8, 0x50, 0x64, 0x66, 0x9A, 0x1D, 0xD7, 0xC4, 0x1A, 0x44, 0xF6, 0x5A, 0xD1 }
+    },
+    {
+        .login_type = _LOGIN_TYPE_ADMIN,
+        .username = "admin",
+        .salt = { 0xD6, 0x02, 0x9B, 0x4E, 0x71, 0xC8, 0x3D, 0xA5, 0x1F, 0x60, 0x94, 0x2C, 0xE3, 0x87, 0x0B, 0x5A },
+        .hash = { 0x07, 0x2F, 0xC7, 0x55, 0x20, 0x5F, 0xA1, 0x54, 0xD2, 0x16, 0xD5, 0xEA, 0x35, 0x58, 0x37, 0x40,
+                  0x3B, 0x09, 0xE0, 0x28, 0x04, 0x2F, 0x2C, 0x94, 0xDF, 0xBF, 0x1A, 0xDD, 0xD2, 0x43, 0x48, 0x6A }
+    }
 };
 
+static microshr_t hash_password(const char* password, size_t password_len,
+                                    const uint8_t* salt, size_t salt_len, uint8_t* out_hash);
 static void log_in_callback(microsh_t* msh);
 #endif /* MICROSH_CFG_CONSOLE_SESSIONS */
 
@@ -57,8 +80,9 @@ int main (void/*int argc, char** argv*/) {
     microsh_init(psh, microrl_print);
 
 #if MICROSH_CFG_CONSOLE_SESSIONS
-    /* Initialize sessions credentials */
-    microsh_session_init(&sh, credentials, MICROSH_ARRAYSIZE(credentials), log_in_callback);
+    /* Initialize sessions credentials (already holding salt/hash pairs, see above)
+       and assign the password hash function used to verify logins */
+    microsh_session_init(&sh, credentials, MICROSH_ARRAYSIZE(credentials), hash_password, log_in_callback);
 
     /* Registering additional commands for the authorization process (optional) */
     cmd_reg_res = register_auth_commands(psh);
@@ -105,6 +129,35 @@ int main (void/*int argc, char** argv*/) {
 }
 
 #if MICROSH_CFG_CONSOLE_SESSIONS
+#if MICROSH_CFG_HASH_LEN != SHA256_HASH_SIZE
+#error "hash_password() below produces a SHA256_HASH_SIZE digest, set MICROSH_CFG_HASH_LEN to match"
+#endif
+
+/**
+ * \brief           Example password hash function, salted SHA-256
+ * \note            SHA-256 here comes from this repository's minimal example implementation
+ *                      (see sha256.h), provided only to demonstrate wiring a real cryptographic
+ *                      hash into \ref microsh_hash_fn. Prefer a vetted, hardened implementation
+ *                      (mbedTLS, tinycrypt, a hardware crypto peripheral, ...) in a real product
+ * \param[in]       password: Pointer to password characters to hash
+ * \param[in]       password_len: Length of password in units of bytes
+ * \param[in]       salt: Pointer to salt to mix with password before hashing
+ * \param[in]       salt_len: Length of salt in units of bytes
+ * \param[out]      out_hash: Output buffer to write computed hash to, MICROSH_CFG_HASH_LEN bytes long
+ * \return          \ref microshOK on success
+ */
+static microshr_t hash_password(const char* password, size_t password_len,
+                                    const uint8_t* salt, size_t salt_len, uint8_t* out_hash) {
+    sha256_ctx_t ctx;
+
+    sha256_init(&ctx);
+    sha256_update(&ctx, salt, salt_len);
+    sha256_update(&ctx, (const uint8_t*)password, password_len);
+    sha256_final(&ctx, out_hash);
+
+    return microshOK;
+}
+
 /**
  * \brief           Post log in callback. Clears auth commands
  * \param[in]       msh: microSH instance

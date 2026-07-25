@@ -1,6 +1,25 @@
 # MicroSH library demo examples
 
 
+## Generating console session passwords
+
+`example.c` shows console sessions (`MICROSH_CFG_CONSOLE_SESSIONS`) with `MICROSH_CFG_HASHED_PASSWORDS` enabled (the default): each `microsh_credentials_t` entry stores a salt and a salted SHA-256 hash instead of a plain text password, so no password ever appears in the firmware source.
+
+To generate a salt/hash pair for a new password, build and run the `mkpasswd` host tool:
+
+```sh
+$ cc -o mkpasswd mkpasswd.c sha256.c
+$ ./mkpasswd 'my-password'
+Paste into a microsh_credentials_t entry:
+.salt = { 0x.., 0x.., ... },
+.hash = { 0x.., 0x.., ... }
+```
+
+Paste the printed `.salt`/`.hash` values into the corresponding `microsh_credentials_t` entry (or write them to the target's non-volatile storage), then clear your shell history since the password was typed in clear on the host. `mkpasswd` uses the same salted SHA-256 scheme as `hash_password()` in `example.c`; if your application assigns a different `microsh_hash_fn`, adapt `mkpasswd.c` to match it.
+
+`sha256.c`/`sha256.h` are a minimal, unaudited SHA-256 implementation provided only to demonstrate wiring a real cryptographic hash into `microsh_hash_fn`. Prefer a vetted, hardened implementation (mbedTLS, tinycrypt, a hardware crypto peripheral, ...) in a real product.
+
+
 ## STM32 demo
 
 To run the STM32 demo, import the `examples/stm32_example/STM32CubeIDE` project into the STM32CubeIDE workspace and build one of its Build Configurations. No changes are required to build the project.

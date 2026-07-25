@@ -41,6 +41,7 @@ extern "C" {
 #define MICROSH_CFG_CONSOLE_SESSIONS          1
 #define MICROSH_CFG_MAX_CREDENTIALS           2
 #define MICROSH_CFG_MAX_AUTH_ATTEMPTS         3
+#define MICROSH_CFG_HASHED_PASSWORDS          1
 
 #ifdef __cplusplus
 }
