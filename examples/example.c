@@ -29,12 +29,15 @@
 #include <string.h>
 #include "microsh.h"
 #include "example_misc.h"
+#if MICROSH_CFG_HASHED_PASSWORDS
 #include "sha256.h"
+#endif /* MICROSH_CFG_HASHED_PASSWORDS */
 
 /* Create microsh instance */
 static microsh_t sh;
 
 #if MICROSH_CFG_CONSOLE_SESSIONS
+#if MICROSH_CFG_HASHED_PASSWORDS
 /*
  * Console sessions credentials for authorization process.
  *
@@ -68,6 +71,15 @@ static microshr_t hash_password(const char* password, size_t password_len,
 #if MICROSH_CFG_PASSWD_CMD
 static void passwd_changed_callback(microsh_t* msh, uint32_t login_type);
 #endif /* MICROSH_CFG_PASSWD_CMD */
+#else
+/* Console sessions credentials for authorization process, compared as clear text. Only
+   meant for quick prototyping, see MICROSH_CFG_HASHED_PASSWORDS to hash them instead */
+static microsh_credentials_t credentials[2] = {
+    { .login_type = _LOGIN_TYPE_DEBUG, .username = "debug", .password = "54321" },
+    { .login_type = _LOGIN_TYPE_ADMIN, .username = "admin", .password = "12345" }
+};
+#endif /* MICROSH_CFG_HASHED_PASSWORDS */
+
 static void log_in_callback(microsh_t* msh);
 #endif /* MICROSH_CFG_CONSOLE_SESSIONS */
 
@@ -85,6 +97,7 @@ int main (void/*int argc, char** argv*/) {
     microsh_init(psh, microrl_print);
 
 #if MICROSH_CFG_CONSOLE_SESSIONS
+#if MICROSH_CFG_HASHED_PASSWORDS
     /* Initialize sessions credentials (already holding salt/hash pairs, see above)
        and assign the password hash function used to verify logins */
     microsh_session_init(&sh, credentials, MICROSH_ARRAYSIZE(credentials), hash_password, log_in_callback);
@@ -95,6 +108,10 @@ int main (void/*int argc, char** argv*/) {
        lost on the next reboot (see passwd_changed_callback() below) */
     microsh_session_set_passwd_changed_cb(&sh, passwd_changed_callback);
 #endif /* MICROSH_CFG_PASSWD_CMD */
+#else
+    /* Initialize sessions credentials, compared as clear text (see credentials[] above) */
+    microsh_session_init(&sh, credentials, MICROSH_ARRAYSIZE(credentials), log_in_callback);
+#endif /* MICROSH_CFG_HASHED_PASSWORDS */
 
     /* Registering additional commands for the authorization process (optional) */
     cmd_reg_res = register_auth_commands(psh);
@@ -141,6 +158,7 @@ int main (void/*int argc, char** argv*/) {
 }
 
 #if MICROSH_CFG_CONSOLE_SESSIONS
+#if MICROSH_CFG_HASHED_PASSWORDS
 #if MICROSH_CFG_HASH_LEN != SHA256_HASH_SIZE
 #error "hash_password() below produces a SHA256_HASH_SIZE digest, set MICROSH_CFG_HASH_LEN to match"
 #endif
@@ -187,6 +205,7 @@ static void passwd_changed_callback(microsh_t* msh, uint32_t login_type) {
             (unsigned)login_type);
 }
 #endif /* MICROSH_CFG_PASSWD_CMD */
+#endif /* MICROSH_CFG_HASHED_PASSWORDS */
 
 /**
  * \brief           Post log in callback. Clears auth commands
