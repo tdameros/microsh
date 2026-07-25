@@ -110,6 +110,22 @@ extern "C" {
 #ifndef MICROSH_CFG_SALT_LEN
 #define MICROSH_CFG_SALT_LEN                  16
 #endif
+
+/**
+ * \brief           Enable the library's built-in 'passwd' command
+ * \note            When enabled (default), 'passwd' becomes a reserved command name (like
+ *                      'login'): once logged in, a user can run it to change their own
+ *                      password, following the same three-prompt flow as the Unix passwd(1)
+ *                      command (current password, new password, retype new password). The
+ *                      change is only ever made in RAM; assign a \ref microsh_passwd_changed_fn
+ *                      via \ref microsh_session_set_passwd_changed_cb to persist it. Requires
+ *                      MICROSH_CFG_HASHED_PASSWORDS, since the result is stored as a fixed-size
+ *                      salt/hash pair; there is no safe way to do this for arbitrary-length
+ *                      plain text passwords without dynamic allocation
+ */
+#ifndef MICROSH_CFG_PASSWD_CMD
+#define MICROSH_CFG_PASSWD_CMD                1
+#endif
 #endif /* MICROSH_CFG_HASHED_PASSWORDS */
 
 /**

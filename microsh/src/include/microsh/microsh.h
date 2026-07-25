@@ -111,6 +111,30 @@ typedef microshr_t (*microsh_hash_fn)(const char* password, size_t password_len,
                                         const uint8_t* salt, size_t salt_len, uint8_t* out_hash);
 #endif /* MICROSH_CFG_CONSOLE_SESSIONS && MICROSH_CFG_HASHED_PASSWORDS */
 
+#if MICROSH_CFG_CONSOLE_SESSIONS && MICROSH_CFG_HASHED_PASSWORDS && MICROSH_CFG_PASSWD_CMD
+/**
+ * \brief           Step enumeration of the built-in 'passwd' command state machine
+ */
+typedef enum {
+    microshPASSWD_STEP_NONE    = 0x00,           /*!< Not currently changing password */
+    microshPASSWD_STEP_CURRENT = 0x01,           /*!< Waiting for the current password */
+    microshPASSWD_STEP_NEW     = 0x02,           /*!< Waiting for the new password */
+    microshPASSWD_STEP_CONFIRM = 0x03,           /*!< Waiting for the new password retyped */
+} microsh_passwd_step_t;
+
+/**
+ * \brief           Optional callback fired after the built-in 'passwd' command successfully
+ *                      changes a user's password
+ * \note            The change is only ever made to \ref microsh_credentials_t in RAM. Use
+ *                      this callback to persist the updated salt/hash pair (msh->session.
+ *                      credentials[]) to non-volatile storage, otherwise it reverts to the
+ *                      old password on the next reboot
+ * \param[in]       msh: microSH instance
+ * \param[in]       login_type: Login type of the user whose password was changed
+ */
+typedef void (*microsh_passwd_changed_fn)(struct microsh* msh, uint32_t login_type);
+#endif /* MICROSH_CFG_CONSOLE_SESSIONS && MICROSH_CFG_HASHED_PASSWORDS && MICROSH_CFG_PASSWD_CMD */
+
 /**
  * \brief           Shell command structure
  */
@@ -158,6 +182,11 @@ typedef struct {
 #if MICROSH_CFG_HASHED_PASSWORDS
     microsh_hash_fn hash_fn;                     /*!< Password hash function used to verify credentials */
 #endif /* MICROSH_CFG_HASHED_PASSWORDS */
+#if MICROSH_CFG_HASHED_PASSWORDS && MICROSH_CFG_PASSWD_CMD
+    microsh_passwd_step_t passwd_step;           /*!< Current step of the built-in 'passwd' command, if any */
+    uint8_t passwd_hash[MICROSH_CFG_HASH_LEN];   /*!< Hash of the new password, pending retype confirmation */
+    microsh_passwd_changed_fn passwd_changed_fn; /*!< Optional callback fired after a successful password change */
+#endif /* MICROSH_CFG_HASHED_PASSWORDS && MICROSH_CFG_PASSWD_CMD */
     microsh_logged_in_fn logged_in_fn;           /*!< Successful log in callback */
 } microsh_session_t;
 #endif /* MICROSH_CFG_CONSOLE_SESSIONS */
@@ -187,6 +216,9 @@ microshr_t     microsh_session_init(microsh_t* msh, const microsh_credentials_t*
                                         microsh_hash_fn hash_fn, microsh_logged_in_fn logged_in_cb);
 microshr_t     microsh_hash_password(microsh_t* msh, const char* password, size_t password_len,
                                         const uint8_t* salt, uint8_t* out_hash);
+#if MICROSH_CFG_PASSWD_CMD
+microshr_t     microsh_session_set_passwd_changed_cb(microsh_t* msh, microsh_passwd_changed_fn passwd_changed_cb);
+#endif /* MICROSH_CFG_PASSWD_CMD */
 #else
 microshr_t     microsh_session_init(microsh_t* msh, const microsh_credentials_t* cred, size_t cred_num,
                                         microsh_logged_in_fn logged_in_cb);

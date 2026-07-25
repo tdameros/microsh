@@ -52,6 +52,11 @@ static int     prv_execute_login(microrl_t* mrl, int argc, const char* const *ar
 static void    prv_clean_array(void *arr, size_t n);
 #if MICROSH_CFG_HASHED_PASSWORDS
 static uint8_t prv_const_time_cmp(const uint8_t* a, const uint8_t* b, size_t n);
+#if MICROSH_CFG_PASSWD_CMD
+static size_t  prv_find_credentials(microsh_t* msh, uint32_t login_type);
+static int     prv_execute_passwd_start(microsh_t* msh);
+static int     prv_execute_passwd_step(microsh_t* msh, const char* input);
+#endif /* MICROSH_CFG_PASSWD_CMD */
 #endif /* MICROSH_CFG_HASHED_PASSWORDS */
 #endif /* MICROSH_CFG_CONSOLE_SESSIONS */
 
@@ -198,6 +203,26 @@ microshr_t microsh_hash_password(microsh_t* msh, const char* password, size_t pa
 
     return msh->session.hash_fn(password, password_len, salt, MICROSH_CFG_SALT_LEN, out_hash);
 }
+
+#if MICROSH_CFG_PASSWD_CMD
+/**
+ * \brief           Assign a callback fired after the built-in 'passwd' command successfully
+ *                      changes a user's password
+ * \param[in,out]   msh: microSH instance
+ * \param[in]       passwd_changed_cb: Callback to assign, use it to persist the new salt/hash
+ *                      pair (msh->session.credentials[]) to non-volatile storage
+ * \return          \ref microshOK on success, member of \ref microshr_t otherwise
+ */
+microshr_t microsh_session_set_passwd_changed_cb(microsh_t* msh, microsh_passwd_changed_fn passwd_changed_cb) {
+    if (msh == NULL) {
+        return microshERRPAR;
+    }
+
+    msh->session.passwd_changed_fn = passwd_changed_cb;
+
+    return microshOK;
+}
+#endif /* MICROSH_CFG_PASSWD_CMD */
 #else
 /**
  * \brief           Console sessions initialization
@@ -402,6 +427,142 @@ static uint8_t prv_const_time_cmp(const uint8_t* a, const uint8_t* b, size_t n) 
 
     return diff == 0;
 }
+
+#if MICROSH_CFG_PASSWD_CMD
+/**
+ * \brief           Find the credentials entry matching a login type
+ * \param[in]       msh: microSH instance
+ * \param[in]       login_type: Login type to look for
+ * \return          Index into msh->session.credentials[], or its array size if not found
+ */
+static size_t prv_find_credentials(microsh_t* msh, uint32_t login_type) {
+    size_t j;
+
+    for (j = 0; j < MICROSH_ARRAYSIZE(msh->session.credentials); ++j) {
+        if (msh->session.credentials[j].login_type == login_type) {
+            break;
+        }
+    }
+
+    return j;
+}
+
+/**
+ * \brief           'passwd' command entry point: starts the interactive password change flow
+ * \note            Mimics the Unix passwd(1) prompts: current password, new password, retype
+ * \param[in]       msh: microSH instance
+ * \return          \ref microshEXEC_OK on success, member of \ref microsh_execr_t enumeration otherwise
+ */
+static int prv_execute_passwd_start(microsh_t* msh) {
+    if (!microsh_session_is_logged_in(msh)) {
+        msh->mrl.out_fn(&msh->mrl, "You must log in first"MICRORL_CFG_END_LINE);
+        return microshEXEC_ERROR;
+    }
+
+    microrl_set_echo(&msh->mrl, MICRORL_ECHO_OFF);
+    msh->session.passwd_step = microshPASSWD_STEP_CURRENT;
+    msh->mrl.out_fn(&msh->mrl, "Current password:"MICRORL_CFG_END_LINE);
+
+    return microshEXEC_OK;
+}
+
+/**
+ * \brief           Advance the 'passwd' command state machine by one typed line
+ * \note            The new password's salt is the credential's existing salt: the library
+ *                      does not implement or assume any RNG, so it never generates a fresh
+ *                      one on its own. This is a minor, well understood trade-off (it only
+ *                      matters if an attacker already captured the old salt before this
+ *                      change), not a correctness issue with the hashing itself
+ * \param[in,out]   msh: microSH instance
+ * \param[in]       input: Line typed by the user for the current step
+ * \return          \ref microshEXEC_OK on success, member of \ref microsh_execr_t enumeration otherwise
+ */
+static int prv_execute_passwd_step(microsh_t* msh, const char* input) {
+    size_t idx = prv_find_credentials(msh, msh->session.status.login_type);
+    uint8_t step_ok = idx < MICROSH_ARRAYSIZE(msh->session.credentials);
+
+    switch (msh->session.passwd_step) {
+        case microshPASSWD_STEP_CURRENT: {
+            uint8_t computed_hash[MICROSH_CFG_HASH_LEN];
+
+            step_ok = step_ok
+                && msh->session.hash_fn(input, strlen(input), msh->session.credentials[idx].salt,
+                                            MICROSH_CFG_SALT_LEN, computed_hash) == microshOK
+                && prv_const_time_cmp(computed_hash, msh->session.credentials[idx].hash, MICROSH_CFG_HASH_LEN);
+            prv_clean_array(computed_hash, sizeof(computed_hash));
+            prv_clean_array((void*)input, strlen(input));
+
+            if (!step_ok) {
+                msh->mrl.out_fn(&msh->mrl, "Incorrect password"MICRORL_CFG_END_LINE);
+                msh->session.passwd_step = microshPASSWD_STEP_NONE;
+                microrl_set_echo(&msh->mrl, MICRORL_ECHO_ON);
+                return microshEXEC_ERROR;
+            }
+
+            msh->session.passwd_step = microshPASSWD_STEP_NEW;
+            msh->mrl.out_fn(&msh->mrl, "New password:"MICRORL_CFG_END_LINE);
+            return microshEXEC_OK;
+        }
+
+        case microshPASSWD_STEP_NEW: {
+            step_ok = step_ok && strlen(input) > 0;
+            if (step_ok) {
+                step_ok = msh->session.hash_fn(input, strlen(input), msh->session.credentials[idx].salt,
+                                                    MICROSH_CFG_SALT_LEN, msh->session.passwd_hash) == microshOK;
+            }
+            prv_clean_array((void*)input, strlen(input));
+
+            if (!step_ok) {
+                msh->mrl.out_fn(&msh->mrl, "Password unchanged"MICRORL_CFG_END_LINE);
+                msh->session.passwd_step = microshPASSWD_STEP_NONE;
+                microrl_set_echo(&msh->mrl, MICRORL_ECHO_ON);
+                return microshEXEC_ERROR;
+            }
+
+            msh->session.passwd_step = microshPASSWD_STEP_CONFIRM;
+            msh->mrl.out_fn(&msh->mrl, "Retype new password:"MICRORL_CFG_END_LINE);
+            return microshEXEC_OK;
+        }
+
+        case microshPASSWD_STEP_CONFIRM: {
+            uint8_t computed_hash[MICROSH_CFG_HASH_LEN];
+
+            step_ok = step_ok
+                && msh->session.hash_fn(input, strlen(input), msh->session.credentials[idx].salt,
+                                            MICROSH_CFG_SALT_LEN, computed_hash) == microshOK
+                && prv_const_time_cmp(computed_hash, msh->session.passwd_hash, MICROSH_CFG_HASH_LEN);
+            prv_clean_array(computed_hash, sizeof(computed_hash));
+            prv_clean_array((void*)input, strlen(input));
+
+            msh->session.passwd_step = microshPASSWD_STEP_NONE;
+            microrl_set_echo(&msh->mrl, MICRORL_ECHO_ON);
+
+            if (!step_ok) {
+                prv_clean_array(msh->session.passwd_hash, sizeof(msh->session.passwd_hash));
+                msh->mrl.out_fn(&msh->mrl, "Passwords do not match, unchanged"MICRORL_CFG_END_LINE);
+                return microshEXEC_ERROR;
+            }
+
+            memcpy(msh->session.credentials[idx].hash, msh->session.passwd_hash, MICROSH_CFG_HASH_LEN);
+            prv_clean_array(msh->session.passwd_hash, sizeof(msh->session.passwd_hash));
+            msh->mrl.out_fn(&msh->mrl, "Password updated"MICRORL_CFG_END_LINE);
+
+            /* Call post password change callback if exist */
+            if (msh->session.passwd_changed_fn != NULL) {
+                msh->session.passwd_changed_fn(msh, msh->session.status.login_type);
+            }
+
+            return microshEXEC_OK;
+        }
+
+        default: {
+            msh->session.passwd_step = microshPASSWD_STEP_NONE;
+            microrl_set_echo(&msh->mrl, MICRORL_ECHO_ON);
+            return microshEXEC_ERROR;
+        }
+    }
+}
+#endif /* MICROSH_CFG_PASSWD_CMD */
 #endif /* MICROSH_CFG_HASHED_PASSWORDS */
 #endif /* MICROSH_CFG_CONSOLE_SESSIONS */
 
@@ -417,10 +578,27 @@ static int prv_execute(microrl_t* mrl, int argc, const char* const *argv) {
     microsh_cmd_t* cmd = NULL;
     microsh_t* msh = (microsh_t*)mrl;
 
+#if MICROSH_CFG_CONSOLE_SESSIONS && MICROSH_CFG_HASHED_PASSWORDS && MICROSH_CFG_PASSWD_CMD
+    /* Currently in the middle of a 'passwd' prompt: treat the whole line as its answer */
+    if (msh->session.passwd_step != microshPASSWD_STEP_NONE) {
+        if (argc == 0) {
+            return microshEXEC_NO_CMD;
+        }
+        return prv_execute_passwd_step(msh, argv[0]);
+    }
+#endif /* MICROSH_CFG_CONSOLE_SESSIONS && MICROSH_CFG_HASHED_PASSWORDS && MICROSH_CFG_PASSWD_CMD */
+
     /* Check for empty command buffer */
     if (argc == 0) {
         return microshEXEC_NO_CMD;
     }
+
+#if MICROSH_CFG_CONSOLE_SESSIONS && MICROSH_CFG_HASHED_PASSWORDS && MICROSH_CFG_PASSWD_CMD
+    /* 'passwd' is reserved by the library, like 'login' */
+    if (strcmp(argv[0], "passwd") == 0) {
+        return prv_execute_passwd_start(msh);
+    }
+#endif /* MICROSH_CFG_CONSOLE_SESSIONS && MICROSH_CFG_HASHED_PASSWORDS && MICROSH_CFG_PASSWD_CMD */
 
     /* Check for command */
     if (msh->cmds_index > 0) {
